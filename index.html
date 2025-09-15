@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>简易我的世界</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#4CAF50',
+                        secondary: '#FF9800',
+                        dark: '#1E293B',
+                    }
+                }
+            }
+        }
+    </script>
+    <style type="text/tailwindcss">
+        @layer utilities {
+            .game-container {
+                @apply relative w-full h-screen overflow-hidden bg-sky-400;
+            }
+            .crosshair {
+                @apply absolute top-1/2 left-1/2 w-4 h-4 -translate-x-1/2 -translate-y-1/2 border-2 border-white pointer-events-none;
+            }
+            .hud {
+                @apply absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-2 px-4 py-2 bg-dark/70 backdrop-blur-sm rounded-lg;
+            }
+            .block-item {
+                @apply w-10 h-10 rounded border-2 border-transparent flex items-center justify-center cursor-pointer hover:bg-white/20 transition-all;
+            }
+            .block-item.active {
+                @apply border-secondary;
+            }
+            .controls {
+                @apply absolute top-4 left-4 bg-dark/70 backdrop-blur-sm rounded-lg p-4 text-white max-w-xs;
+            }
+            .control-item {
+                @apply flex items-center gap-3 mb-2;
+            }
+            .inventory {
+                @apply absolute right-4 top-1/2 -translate-y-1/2 bg-dark/70 backdrop-blur-sm rounded-lg p-4 text-white hidden;
+            }
+            .inventory.open {
+                @apply block;
+            }
+            .game-overlay {
+                @apply fixed inset-0 bg-dark/80 backdrop-blur-sm flex items-center justify-center z-50 hidden;
+            }
+            .game-overlay.open {
+                @apply block;
+            }
+        }
+    </style>
+</head>
+<body class="bg-gray-900 overflow-hidden">
+    <div class="game-container">
+        <!-- 游戏画布 -->
+        <canvas id="gameCanvas" class="w-full h-full"></canvas>
+        
+        <!-- 准星 -->
+        <div class="crosshair"></div>
+        
+        <!-- HUD - 方块选择栏 -->
+        <div class="hud" id="blockSelector">
+            <div class="block-item active" data-type="grass">
+                <div class="w-6 h-6 bg-green-500"></div>
+            </div>
+            <div class="block-item" data-type="dirt">
+                <div class="w-6 h-6 bg-yellow-700"></div>
+            </div>
+            <div class="block-item" data-type="stone">
+                <div class="w-6 h-6 bg-gray-400"></div>
+            </div>
+            <div class="block-item" data-type="wood">
+                <div class="w-6 h-6 bg-yellow-800"></div>
+            </div>
+            <div class="block-item" data-type="leaves">
+                <div class="w-6 h-6 bg-green-700"></div>
+            </div>
+            <div class="block-item" data-type="sand">
+                <div class="w-6 h-6 bg-yellow-200"></div>
+            </div>
+        </div>
+        
+        <!-- 控制说明 -->
+        <div class="controls">
+            <h3 class="text-lg font-bold mb-3 text-secondary">游戏控制</h3>
+            <div class="control-item">
+                <span class="bg-white/20 px-2 py-1 rounded text-xs">WASD</span>
+                <span>移动</span>
+            </div>
+            <div class="control-item">
+                <span class="bg-white/20 px-2 py-1 rounded text-xs">空格</span>
+                <span>跳跃</span>
+            </div>
+            <div class="control-item">
+                <span class="bg-white/20 px-2 py-1 rounded text-xs">左击</span>
+                <span>破坏方块</span>
+            </div>
+            <div class="control-item">
+                <span class="bg-white/20 px-2 py-1 rounded text-xs">右击</span>
+                <span>放置方块</span>
+            </div>
+            <div class="control-item">
+                <span class="bg-white/20 px-2 py-1 rounded text-xs">1-6</span>
+                <span>选择方块类型</span>
+            </div>
+            <div class="control-item">
+                <span class="bg-white/20 px-2 py-1 rounded text-xs">ESC</span>
+                <span>暂停游戏</span>
+            </div>
+        </div>
+        
+        <!-- 暂停菜单 -->
+        <div class="game-overlay" id="pauseMenu">
+            <div class="bg-dark p-8 rounded-xl border-2 border-primary text-center">
+                <h2 class="text-3xl font-bold mb-6 text-white">游戏暂停</h2>
+                <div class="flex flex-col gap-3">
+                    <button id="resumeBtn" class="bg-primary hover:bg-primary/80 text-white font-medium py-2 px-6 rounded transition-all">
+                        继续游戏
+                    </button>
+                    <button id="restartBtn" class="bg-secondary hover:bg-secondary/80 text-white font-medium py-2 px-6 rounded transition-all">
+                        重新开始
+                    </button>
+                    <button id="exitBtn" class="bg-red-500 hover:bg-red-600 text-white font-medium py-2 px-6 rounded transition-all">
+                        退出游戏
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 游戏主类
+        class MinecraftClone {
+            constructor() {
+                // 获取画布和上下文
+                this.canvas = document.getElementById('gameCanvas');
+                this.ctx = this.canvas.getContext('2d');
+                
+                // 设置画布尺寸
+                this.resizeCanvas();
+                window.addEventListener('resize', () => this.resizeCanvas());
+                
+                // 游戏状态
+                this.running = true;
+                this.paused = false;
+                
+                // 玩家属性
+                this.player = {
+                    x: 10,    // X坐标
+                    y: 20,    // Y坐标（高度）
+                    z: 10,    // Z坐标
+                    rx: 0,    // 旋转X（上下看）
+                    ry: 0,    // 旋转Y（左右看）
+                    speed: 0.15,
+                    jumpSpeed: 0,
+                    grounded: false,
+                    width: 0.5,
+                    height: 1.8
+                };
+                
+                // 游戏参数
+                this.blockSize = 1;
+                this.renderDistance = 16;
+                this.fov = Math.PI / 3; // 视野
+                this.selectedBlockType = 'grass';
+                this.raycastDistance = 5;
+                
+                // 方块类型和颜色
+                this.blockTypes = {
+                    grass: { color: '#4CAF50' },
+                    dirt: { color: '#8D6E63' },
+                    stone: { color: '#9E9E9E' },
+                    wood: { color: '#8B4513' },
+                    leaves: { color: '#2E7D32' },
+                    sand: { color: '#F5DEB3' }
+                };
+                
+                // 世界数据 - 存储方块
+                this.world = new Map();
+                
+                // 控制状态
+                this.keys = {
+                    w: false,
+                    a: false,
+                    s: false,
+                    d: false,
+                    space: false
+                };
+                
+                // 鼠标状态
+                this.mouse = {
+                    x: 0,
+                    y: 0,
+                    sensitivity: 0.002,
+                    locked: false
+                };
+                
+                // 初始化事件监听
+                this.initEventListeners();
+                
+                // 生成世界
+                this.generateWorld();
+                
+                // 开始游戏循环
+                this.lastTime = 0;
+                requestAnimationFrame((timestamp) => this.gameLoop(timestamp));
+            }
+            
+            // 调整画布尺寸
+            resizeCanvas() {
+                this.canvas.width = window.innerWidth;
+                this.canvas.height = window.innerHeight;
+            }
+            
+            // 初始化事件监听
+            initEventListeners() {
+                // 键盘事件
+                window.addEventListener('keydown', (e) => this.handleKeyDown(e));
+                window.addEventListener('keyup', (e) => this.handleKeyUp(e));
+                
+                // 鼠标事件
+                this.canvas.addEventListener('mousedown', (e) => this.handleMouseDown(e));
+                this.canvas.addEventListener('mousemove', (e) => this.handleMouseMove(e));
+                this.canvas.addEventListener('mouseup', (e) => this.handleMouseUp(e));
+                this.canvas.addEventListener('click', () => this.lockMouse());
+                
+                // 方块选择事件
+                document.querySelectorAll('.block-item').forEach(item => {
+                    item.addEventListener('click', () => {
+                        document.querySelectorAll('.block-item').forEach(i => i.classList.remove('active'));
+                        item.classList.add('active');
+                        this.selectedBlockType = item.dataset.type;
+                    });
+                });
+                
+                // 暂停菜单事件
+                document.getElementById('resumeBtn').addEventListener('click', () => this.togglePause());
+                document.getElementById('restartBtn').addEventListener('click', () => {
+                    this.togglePause();
+                    this.generateWorld();
+                });
+                document.getElementById('exitBtn').addEventListener('click', () => {
+                    if (confirm('确定要退出游戏吗？')) {
+                        window.close();
+                    }
+                });
+            }
+            
+            // 锁定鼠标
+            lockMouse() {
+                if (!this.mouse.locked) {
+                    this.canvas.requestPointerLock = this.canvas.requestPointerLock ||
+                                                   this.canvas.mozRequestPointerLock ||
+                                                   this.canvas.webkitRequestPointerLock;
+                    this.canvas.requestPointerLock();
+                    
+                    // 指针锁定变化事件
+                    document.addEventListener('pointerlockchange', () => this.handlePointerLockChange(), false);
+                    document.addEventListener('mozpointerlockchange', () => this.handlePointerLockChange(), false);
+                    document.addEventListener('webkitpointerlockchange', () => this.handlePointerLockChange(), false);
+                }
+            }
+            
+            // 处理指针锁定变化
+            handlePointerLockChange() {
+                this.mouse.locked = (document.pointerLockElement === this.canvas ||
+                                   document.mozPointerLockElement === this.canvas ||
+                                   document.webkitPointerLockElement === this.canvas);
+            }
+            
+            // 处理键盘按下
+            handleKeyDown(e) {
+                switch(e.key.toLowerCase()) {
+                    case 'w': this.keys.w = true; break;
+                    case 'a': this.keys.a = true; break;
+                    case 's': this.keys.s = true; break;
+                    case 'd': this.keys.d = true; break;
+                    case ' ': this.keys.space = true; break;
+                    case 'escape': this.togglePause(); break;
+                    case '1': this.selectBlock(0); break;
+                    case '2': this.selectBlock(1); break;
+                    case '3': this.selectBlock(2); break;
+                    case '4': this.selectBlock(3); break;
+                    case '5': this.selectBlock(4); break;
+                    case '6': this.selectBlock(5); break;
+                }
+            }
+            
+            // 处理键盘释放
+            handleKeyUp(e) {
+                switch(e.key.toLowerCase()) {
+                    case 'w': this.keys.w = false; break;
+                    case 'a': this.keys.a = false; break;
+                    case 's': this.keys.s = false; break;
+                    case 'd': this.keys.d = false; break;
+                    case ' ': this.keys.space = false; break;
+                }
+            }
+            
+            // 选择方块类型
+            selectBlock(index) {
+                const blocks = document.querySelectorAll('.block-item');
+                if (index >= 0 && index < blocks.length) {
+                    blocks.forEach(b => b.classList.remove('active'));
+                    blocks[index].classList.add('active');
+                    this.selectedBlockType = blocks[index].dataset.type;
+                }
+            }
+            
+            // 处理鼠标移动
+            handleMouseMove(e) {
+                if (!this.mouse.locked || this.paused) return;
+                
+                const movementX = e.movementX || e.mozMovementX || e.webkitMovementX || 0;
+                const movementY = e.movementY || e.mozMovementY || e.webkitMovementY || 0;
+                
+                // 更新旋转角度
+                this.player.ry -= movementX * this.mouse.sensitivity;
+                this.player.rx -= movementY * this.mouse.sensitivity;
+                
+                // 限制上下视角
+                this.player.rx = Math.max(-Math.PI/2, Math.min(Math.PI/2, this.player.rx));
+            }
+            
+            // 处理鼠标按下
+            handleMouseDown(e) {
+                if (!this.mouse.locked || this.paused) return;
+                
+                // 左键破坏方块
+                if (e.button === 0) {
+                    const hit = this.raycast();
+                    if (hit) {
+                        this.removeBlock(hit.x, hit.y, hit.z);
+                    }
+                }
+                // 右键放置方块
+                else if (e.button === 2) {
+                    const hit = this.raycast();
+                    if (hit && hit.distance < this.raycastDistance) {
+                        // 计算放置位置（在点击的方块旁边）
+                        const placeX = hit.x + hit.normalX;
+                        const placeY = hit.y + hit.normalY;
+                        const placeZ = hit.z + hit.normalZ;
+                        
+                        // 确保不会放置在玩家位置
+                        if (!this.isColliding(placeX, placeY, placeZ, this.player.width, this.player.height)) {
+                            this.addBlock(placeX, placeY, placeZ, this.selectedBlockType);
+                        }
+                    }
+                }
+                
+                // 阻止右键菜单
+                e.preventDefault();
+            }
+            
+            // 处理鼠标释放
+            handleMouseUp(e) {
+                // 阻止右键菜单
+                if (e.button === 2) {
+                    e.preventDefault();
+                }
+            }
+            
+            // 切换暂停状态
+            togglePause() {
+                this.paused = !this.paused;
+                document.getElementById('pauseMenu').classList.toggle('open', this.paused);
+                
+                // 锁定/解锁鼠标
+                if (this.paused) {
+                    document.exitPointerLock = document.exitPointerLock ||
+                                              document.mozExitPointerLock ||
+                                              document.webkitExitPointerLock;
+                    document.exitPointerLock();
+                } else {
+                    this.lockMouse();
+                }
+            }
+            
+            // 生成世界
+            generateWorld() {
+                this.world.clear();
+                
+                // 生成地形
+                const size = 30;
+                const scale = 4;
+                
+                // 生成地面
+                for (let x = -size; x < size; x++) {
+                    for (let z = -size; z < size; z++) {
+                        // 使用简单的噪声函数生成高度
+                        const height = Math.floor((Math.sin(x / scale) * Math.cos(z / scale) * 3) + 2);
+                        
+                        // 添加底层石头
+                        for (let y = 0; y < height - 1; y++) {
+                            this.addBlock(x, y, z, 'stone');
+                        }
+                        
+                        // 添加中层泥土
+                        if (height > 0) {
+                            this.addBlock(x, height - 1, z, 'dirt');
+                        }
+                        
+                        // 添加顶层草方块
+                        this.addBlock(x, height, z, 'grass');
+                        
+                        // 随机生成树木
+                        if (Math.random() < 0.05 && height > 0) {
+                            // 树干
+                            const treeHeight = Math.floor(Math.random() * 3) + 3;
+                            for (let y = height + 1; y < height + treeHeight; y++) {
+                                this.addBlock(x, y, z, 'wood');
+                            }
+                            
+                            // 树叶
+                            const leavesSize = 2;
+                            for (let ly = height + treeHeight - 2; ly < height + treeHeight + 2; ly++) {
+                                for (let lx = x - leavesSize; lx <= x + leavesSize; lx++) {
+                                    for (let lz = z - leavesSize; lz <= z + leavesSize; lz++) {
+                                        // 确保树叶在树干周围
+                                        if (Math.sqrt(Math.pow(lx - x, 2) + Math.pow(ly - (height + treeHeight), 2) + Math.pow(lz - z, 2)) < leavesSize + 1) {
+                                            this.addBlock(lx, ly, lz, 'leaves');
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        
+                        // 随机生成沙地
+                        if (Math.random() < 0.1 && height <= 1) {
+                            this.setBlock(x, height, z, 'sand');
+                            
+                            // 周围也生成一些沙子
+                            for (let dx = -2; dx <= 2; dx++) {
+                                for (let dz = -2; dz <= 2; dz++) {
+                                    if (Math.random() < 0.7 && (dx !== 0 || dz !== 0)) {
+                                        const nx = x + dx;
+                                        const nz = z + dz;
+                                        const nh = Math.floor((Math.sin(nx / scale) * Math.cos(nz / scale) * 3) + 2);
+                                        this.setBlock(nx, nh, nz, 'sand');
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                
+                // 设置玩家初始位置在地面上
+                this.player.x = 0;
+                this.player.z = 0;
+                this.player.y = this.getHighestBlockY(this.player.x, this.player.z) + 2;
+                this.player.rx = 0;
+                this.player.ry = 0;
+            }
+            
+            // 获取指定位置最高的方块Y坐标
+            getHighestBlockY(x, z) {
+                let y = 20;
+                while (y > -5) {
+                    if (this.getBlock(Math.floor(x), y, Math.floor(z))) {
+                        return y + 1;
+                    }
+                    y--;
+                }
+                return 0;
+            }
+            
+            // 添加方块
+            addBlock(x, y, z, type) {
+                const key = `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`;
+                this.world.set(key, type);
+            }
+            
+            // 设置方块类型（如果存在）
+            setBlock(x, y, z, type) {
+                const key = `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`;
+                if (this.world.has(key)) {
+                    this.world.set(key, type);
+                }
+            }
+            
+            // 移除方块
+            removeBlock(x, y, z) {
+                const key = `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`;
+                this.world.delete(key);
+            }
+            
+            // 获取方块
+            getBlock(x, y, z) {
+                const key = `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`;
+                return this.world.get(key);
+            }
+            
+            // 检查是否有碰撞
+            isColliding(x, y, z, width, height) {
+                // 检查玩家周围的方块
+                for (let dx = -1; dx <= 1; dx++) {
+                    for (let dy = 0; dy <= Math.ceil(height); dy++) {
+                        for (let dz = -1; dz <= 1; dz++) {
+                            if (this.getBlock(x + dx * width, y + dy, z + dz * width)) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                return false;
+            }
+            
+            // 射线检测（用于方块选择）
+            raycast() {
+                // 计算射线方向
+                const dirX = -Math.sin(this.player.ry) * Math.cos(this.player.rx);
+                const dirY = -Math.sin(this.player.rx);
+                const dirZ = -Math.cos(this.player.ry) * Math.cos(this.player.rx);
+                
+                let x = this.player.x;
+                let y = this.player.y + this.player.height / 2; // 眼睛高度
+                let z = this.player.z;
+                
+                // 步进检测
+                for (let i = 0; i < this.raycastDistance * 10; i++) {
+                    const blockX = Math.floor(x);
+                    const blockY = Math.floor(y);
+                    const blockZ = Math.floor(z);
+                    
+                    // 检查是否命中方块
+                    const blockType = this.getBlock(blockX, blockY, blockZ);
+                    if (blockType) {
+                        // 计算命中的面
+                        let normalX = 0, normalY = 0, normalZ = 0;
+                        const px = x - blockX;
+                        const py = y - blockY;
+                        const pz = z - blockZ;
+                        
+                        const fx = Math.min(px, 1 - px);
+                        const fy = Math.min(py, 1 - py);
+                        const fz = Math.min(pz, 1 - pz);
+                        
+                        if (fx < fy && fx < fz) {
+                            normalX = px < 0.5 ? -1 : 1;
+                        } else if (fy < fz) {
+                            normalY = py < 0.5 ? -1 : 1;
+                        } else {
+                            normalZ = pz < 0.5 ? -1 : 1;
+                        }
+                        
+                        return {
+                            x: blockX,
+                            y: blockY,
+                            z: blockZ,
+                            type: blockType,
+                            distance: Math.sqrt(
+                                Math.pow(x - this.player.x, 2) +
+                                Math.pow(y - this.player.y, 2) +
+                                Math.pow(z - this.player.z, 2)
+                            ),
+                            normalX,
+                            normalY,
+                            normalZ
+                        };
+                    }
+                    
+                    // 向前步进
+                    x += dirX * 0.1;
+                    y += dirY * 0.1;
+                    z += dirZ * 0.1;
+                }
+                
+                return null;
+            }
+            
+            // 更新游戏状态
+            update(deltaTime) {
+                if (this.paused) return;
+                
+                // 计算移动方向
+                const moveSpeed = this.player.speed * deltaTime;
+                const dx = -Math.sin(this.player.ry) * moveSpeed;
+                const dz = -Math.cos(this.player.ry) * moveSpeed;
+                
+                // 保存当前位置用于碰撞检测
+                const oldX = this.player.x;
+                const oldY = this.player.y;
+                const oldZ = this.player.z;
+                
+                // 处理移动
+                if (this.keys.w) {
+                    this.player.x += dx;
+                    this.player.z += dz;
+                }
+                if (this.keys.s) {
+                    this.player.x -= dx;
+                    this.player.z -= dz;
+                }
+                if (this.keys.a) {
+                    this.player.x += Math.sin(this.player.ry - Math.PI/2) * moveSpeed;
+                    this.player.z += Math.cos(this.player.ry - Math.PI/2) * moveSpeed;
+                }
+                if (this.keys.d) {
+                    this.player.x -= Math.sin(this.player.ry - Math.PI/2) * moveSpeed;
+                    this.player.z -= Math.cos(this.player.ry - Math.PI/2) * moveSpeed;
+                }
+                
+                // 处理跳跃
+                if (this.keys.space && this.player.grounded) {
+                    this.player.jumpSpeed = -0.35;
+                    this.player.grounded = false;
+                }
+                
+                // 应用重力
+                this.player.jumpSpeed += 0.01;
+                this.player.y += this.player.jumpSpeed;
+                
+                // 碰撞检测 - XZ平面
+                if (this.isColliding(this.player.x, this.player.y, this.player.z, this.player.width, this.player.height)) {
+                    this.player.x = oldX;
+                    this.player.z = oldZ;
+                }
+                
+                // 碰撞检测 - Y轴（上下）
+                if (this.isColliding(this.player.x, this.player.y, this.player.z, this.player.width, this.player.height)) {
+                    this.player.y = oldY;
+                    this.player.jumpSpeed = 0;
+                    this.player.grounded = true;
+                } else {
+                    this.player.grounded = false;
+                }
+                
+                // 防止玩家掉进虚空
+                if (this.player.y < -20) {
+                    this.player.x = 0;
+                    this.player.z = 0;
+                    this.player.y = this.getHighestBlockY(this.player.x, this.player.z) + 2;
+                    this.player.jumpSpeed = 0;
+                }
+            }
+            
+            // 渲染游戏
+            render() {
+                // 清空画布
+                this.ctx.fillStyle = '#87CEEB'; // 天空蓝色
+                this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+                
+                // 计算玩家视野范围内的方块
+                const startX = Math.floor(this.player.x - this.renderDistance);
+                const endX = Math.floor(this.player.x + this.renderDistance);
+                const startY = Math.floor(this.player.y - this.renderDistance);
+                const endY = Math.floor(this.player.y + this.renderDistance);
+                const startZ = Math.floor(this.player.z - this.renderDistance);
+                const endZ = Math.floor(this.player.z + this.renderDistance);
+                
+                // 存储要渲染的面
+                const faces = [];
+                
+                // 遍历所有方块
+                for (let x = startX; x <= endX; x++) {
+                    for (let y = startY; y <= endY; y++) {
+                        for (let z = startZ; z <= endZ; z++) {
+                            const blockType = this.getBlock(x, y, z);
+                            if (!blockType) continue;
+                            
+                            // 检查每个面是否可见
+                            // 前面
+                            if (!this.getBlock(x, y, z + 1)) {
+                                this.addFace(faces, x, y, z, 'front', blockType);
+                            }
+                            // 后面
+                            if (!this.getBlock(x, y, z - 1)) {
+                                this.addFace(faces, x, y, z, 'back', blockType);
+                            }
+                            // 右面
+                            if (!this.getBlock(x + 1, y, z)) {
+                                this.addFace(faces, x, y, z, 'right', blockType);
+                            }
+                            // 左面
+                            if (!this.getBlock(x - 1, y, z)) {
+                                this.addFace(faces, x, y, z, 'left', blockType);
+                            }
+                            // 上面
+                            if (!this.getBlock(x, y + 1, z)) {
+                                this.addFace(faces, x, y, z, 'top', blockType);
+                            }
+                            // 下面
+                            if (!this.getBlock(x, y - 1, z)) {
+                                this.addFace(faces, x, y, z, 'bottom', blockType);
+                            }
+                        }
+                    }
+                }
+                
+                // 按距离排序，远处的先渲染
+                faces.sort((a, b) => b.distance - a.distance);
+                
+                // 渲染所有面
+                faces.forEach(face => this.renderFace(face));
+            }
+            
+            // 添加面到渲染队列
+            addFace(faces, x, y, z, side, type) {
+                // 计算面中心坐标
+                let cx = x + 0.5;
+                let cy = y + 0.5;
+                let cz = z + 0.5;
+                
+                // 根据面调整中心坐标
+                switch (side) {
+                    case 'front': cz += 0.5; break;
+                    case 'back': cz -= 0.5; break;
+                    case 'right': cx += 0.5; break;
+                    case 'left': cx -= 0.5; break;
+                    case 'top': cy += 0.5; break;
+                    case 'bottom': cy -= 0.5; break;
+                }
+                
+                // 计算到玩家的距离（用于排序）
+                const distance = Math.sqrt(
+                    Math.pow(cx - this.player.x, 2) +
+                    Math.pow(cy - this.player.y, 2) +
+                    Math.pow(cz - this.player.z, 2)
+                );
+                
+                // 获取方块颜色
+                const color = this.blockTypes[type].color;
+                
+                faces.push({
+                    x, y, z,
+                    side,
+                    color,
+                    distance
+                });
+            }
+            
+            // 渲染单个面
+            renderFace(face) {
+                const { x, y, z, side, color } = face;
+                const size = this.blockSize;
+                
+                // 计算3D坐标
+                let points = [];
+                switch (side) {
+                    case 'front':
+                        points = [
+                            { x: x, y: y, z: z + size },
+                            { x: x + size, y: y, z: z + size },
+                            { x: x + size, y: y + size, z: z + size },
+                            { x: x, y: y + size, z: z + size }
+                        ];
+                        break;
+                    case 'back':
+                        points = [
+                            { x: x + size, y: y, z: z },
+                            { x: x, y: y, z: z },
+                            { x: x, y: y + size, z: z },
+                            { x: x + size, y: y + size, z: z }
+                        ];
+                        break;
+                    case 'right':
+                        points = [
+                            { x: x + size, y: y, z: z },
+                            { x: x + size, y: y, z: z + size },
+                            { x: x + size, y: y + size, z: z + size },
+                            { x: x + size, y: y + size, z: z }
+                        ];
+                        break;
+                    case 'left':
+                        points = [
+                            { x: x, y: y, z: z + size },
+                            { x: x, y: y, z: z },
+                            { x: x, y: y + size, z: z },
+                            { x: x, y: y + size, z: z + size }
+                        ];
+                        break;
+                    case 'top':
+                        points = [
+                            { x: x, y: y + size, z: z + size },
+                            { x: x + size, y: y + size, z: z + size },
+                            { x: x + size, y: y + size, z: z },
+                            { x: x, y: y + size, z: z }
+                        ];
+                        break;
+                    case 'bottom':
+                        points = [
+                            { x: x, y: y, z: z },
+                            { x: x + size, y: y, z: z },
+                            { x: x + size, y: y, z: z + size },
+                            { x: x, y: y, z: z + size }
+                        ];
+                        break;
+                }
+                
+                // 转换为2D屏幕坐标
+                const screenPoints = points.map(p => this.project3DTo2D(p.x, p.y, p.z));
+                
+                // 过滤掉屏幕外的点
+                if (screenPoints.some(p => p.x < -100 || p.x > this.canvas.width + 100 || p.y < -100 || p.y > this.canvas.height + 100)) {
+                    return;
+                }
+                
+                // 绘制面
+                this.ctx.beginPath();
+                this.ctx.moveTo(screenPoints[0].x, screenPoints[0].y);
+                for (let i = 1; i < screenPoints.length; i++) {
+                    this.ctx.lineTo(screenPoints[i].x, screenPoints[i].y);
+                }
+                this.ctx.closePath();
+                
+                // 创建渐变增加立体感
+                const gradient = this.ctx.createLinearGradient(
+                    screenPoints[0].x, screenPoints[0].y,
+                    screenPoints[2].x, screenPoints[2].y
+                );
+                gradient.addColorStop(0, this.shadeColor(color, 10));
+                gradient.addColorStop(1, this.shadeColor(color, -30));
+                
+                this.ctx.fillStyle = gradient;
+                this.ctx.fill();
+                
+                // 绘制边框
+                this.ctx.strokeStyle = this.shadeColor(color, -50);
+                this.ctx.lineWidth = 1;
+                this.ctx.stroke();
+            }
+            
+            // 将3D坐标投影到2D屏幕
+            project3DTo2D(x, y, z) {
+                // 转换到玩家本地坐标系
+                const dx = x - this.player.x;
+                const dy = y - this.player.y;
+                const dz = z - this.player.z;
+                
+                // 应用旋转（Y轴）
+                const tempX = dx * Math.cos(this.player.ry) - dz * Math.sin(this.player.ry);
+                const tempZ = dz * Math.cos(this.player.ry) + dx * Math.sin(this.player.ry);
+                
+                // 应用旋转（X轴）
+                const tempY = dy * Math.cos(this.player.rx) - tempZ * Math.sin(this.player.rx);
+                const projectedZ = tempZ * Math.cos(this.player.rx) + dy * Math.sin(this.player.rx);
+                
+                // 透视投影
+                if (projectedZ <= 0) return { x: 0, y: 0 }; // 避免除以零
+                
+                const f = this.canvas.height / Math.tan(this.fov / 2) / projectedZ;
+                const screenX = tempX * f + this.canvas.width / 2;
+                const screenY = -tempY * f + this.canvas.height / 2;
+                
+                return { x: screenX, y: screenY };
+            }
+            
+            // 调整颜色明暗
+            shadeColor(color, percent) {
+                let R = parseInt(color.substring(1, 3), 16);
+                let G = parseInt(color.substring(3, 5), 16);
+                let B = parseInt(color.substring(5, 7), 16);
+
+                R = parseInt(R * (100 + percent) / 100);
+                G = parseInt(G * (100 + percent) / 100);
+                B = parseInt(B * (100 + percent) / 100);
+
+                R = (R < 255) ? R : 255;
+                G = (G < 255) ? G : 255;
+                B = (B < 255) ? B : 255;
+
+                R = Math.round(R);
+                G = Math.round(G);
+                B = Math.round(B);
+
+                const RR = ((R.toString(16).length === 1) ? "0" + R.toString(16) : R.toString(16));
+                const GG = ((G.toString(16).length === 1) ? "0" + G.toString(16) : G.toString(16));
+                const BB = ((B.toString(16).length === 1) ? "0" + B.toString(16) : B.toString(16));
+
+                return "#" + RR + GG + BB;
+            }
+            
+            // 游戏主循环
+            gameLoop(timestamp) {
+                if (!this.lastTime) this.lastTime = timestamp;
+                const deltaTime = timestamp - this.lastTime;
+                this.lastTime = timestamp;
+                
+                if (this.running) {
+                    this.update(deltaTime);
+                    this.render();
+                    requestAnimationFrame((ts) => this.gameLoop(ts));
+                }
+            }
+        }
+        
+        // 当页面加载完成后启动游戏
+        window.addEventListener('load', () => {
+            // 显示加载提示
+            alert('欢迎来到简易我的世界!\n点击屏幕开始游戏，使用WASD移动，空格跳跃，左键破坏方块，右键放置方块。');
+            
+            // 创建并启动游戏
+            const game = new MinecraftClone();
+        });
+    </script>
+</body>
+</html>
